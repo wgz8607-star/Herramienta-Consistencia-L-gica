@@ -1,0 +1,12 @@
+[general]
+name=Consistencia Lógica - PRUEBAS
+description=Herramienta independiente para probar cualquier versión SQL, publicada o no, con acceso mediante clave.
+version=1.0.0
+qgisminimumversion=3.28
+author=Equipo de Calidad Catastral
+about=Pruebas de Modelo Interno y CICA: selección explícita de versiones y reglas no activas, sin modificar sus marcas en el repositorio. Tema violeta/naranja y reportes identificados como PRUEBAS.
+category=Database
+icon=icon.svg
+tags=catastro,calidad,pruebas,sql,postgis,cica
+hasprocessingprovider=no
+experimental=True

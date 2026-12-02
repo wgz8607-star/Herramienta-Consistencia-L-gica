@@ -186,3 +186,27 @@ def model_municipalities(params,schema):
             table,column=fields[0]
             cursor.execute(sql.SQL('SELECT DISTINCT left(btrim({c}::text),5) AS codigo FROM {s}.{t} WHERE length(btrim({c}::text))=30 AND left(btrim({c}::text),5) ~ %s ORDER BY codigo').format(c=sql.Identifier(column),s=sql.Identifier(schema),t=sql.Identifier(table)),('^[0-9]{5}$',))
             return [row[0] for row in cursor.fetchall()]
+
+
+def estado_database_records(params,table,municipality):
+    """Read a fresh municipality snapshot from the periodically replaced public reference."""
+    if not re.fullmatch(r'[0-9]{5}',municipality):raise ValueError('Seleccione un municipio DIVIPOLA válido.')
+    if not table or not table.strip():raise ValueError('Indique el nombre de la tabla de public.')
+    with closing(psycopg2.connect(**params,connect_timeout=8)) as connection:
+        connection.set_session(readonly=True,isolation_level='REPEATABLE READ')
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL statement_timeout='90s'")
+                cursor.execute('SELECT column_name,data_type FROM information_schema.columns WHERE table_schema=%s AND table_name=%s',('public',table))
+                columns={name.lower():(name,kind) for name,kind in cursor.fetchall()}
+                required={'municipio_codigo','numero_predial','estado'}
+                if not required.issubset(columns):
+                    raise ValueError('La tabla public.'+table+' debe existir, tener permisos de lectura y contener MUNICIPIO_CODIGO, NUMERO_PREDIAL y ESTADO.')
+                if columns['numero_predial'][1] not in ('text','character varying','character'):
+                    raise ValueError('NUMERO_PREDIAL debe ser de tipo texto para conservar sus 30 posiciones y ceros iniciales.')
+            with connection.cursor(name='estado_predios_maxima_reader') as cursor:
+                cursor.itersize=2000
+                cursor.execute(sql.SQL("SELECT trim({npn}::text) FROM {table} WHERE trim({municipality}::text) ~ '^[0-9]{{1,5}}$' AND lpad(trim({municipality}::text),5,'0')=%s AND left(trim({npn}::text),5)=%s AND upper(trim({state}::text)) IN ('ACTIVO','CANCELADO')").format(
+                    npn=sql.Identifier(columns['numero_predial'][0]),table=sql.Identifier('public',table),
+                    municipality=sql.Identifier(columns['municipio_codigo'][0]),state=sql.Identifier(columns['estado'][0])),(municipality,municipality))
+                for number,row in enumerate(cursor,1):yield number,row[0]

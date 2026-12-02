@@ -59,12 +59,18 @@ class CandidateDialog(QDialog):
         self.export=QPushButton('3.3 Exportar diagnóstico a Excel');self.export.setEnabled(False)
         export_actions=QHBoxLayout();export_actions.addWidget(self.export);self.logic_button=QPushButton('0. Ver lógica de renumeración');self.logic_button.clicked.connect(lambda:show_renumbering_logic(self));export_actions.addWidget(self.logic_button);layout.addLayout(export_actions)
         self.r1_status=QLabel('Seleccione municipio para cargar o leer el R1.');self.r1_status.setWordWrap(True)
-        self.r1_mode=QComboBox();self.r1_mode.addItems(['Opción 1: R1 cargado por usuario · temporal','Opción 2: R1 precargado del municipio','Opción 3: Listado de predios activos y cancelados · archivo'])
+        self.r1_mode=QComboBox();self.r1_mode.addItems(['Opción 1: R1 cargado por usuario · temporal','Opción 2: R1 precargado del municipio','Opción 3: Activos y cancelados · public de sentencias'])
         form.insertRow(form.getWidgetPosition(self.cica_municipality)[0]+1,'2. Fuente para máximos',self.r1_mode)
         self.r1_button=QPushButton('2. Cargar R1 temporal');self.r1_button.clicked.connect(self.read_selected_r1)
         self.maxima_button=QPushButton('2.1 Consultar máximos de referencia');self.maxima_button.clicked.connect(self.open_r1);self.maxima_button.setEnabled(False)
         r1_row=QHBoxLayout();r1_row.addWidget(self.r1_status,1);r1_row.addWidget(self.r1_button);r1_row.addWidget(self.maxima_button)
         form.insertRow(form.getWidgetPosition(self.r1_mode)[0]+1,'Referencia de máximos',r1_row)
+        self.estado_table=QLineEdit('estado_predios');self.estado_table.setPlaceholderText('Nombre de la tabla en public')
+        self.estado_table.setToolTip('Base sentencias · esquema public. Cada lectura consulta la versión actual de la tabla.')
+        form.insertRow(form.getWidgetPosition(self.r1_mode)[0]+1,'Tabla de estados · public',self.estado_table)
+        self.estado_table_label=form.labelForField(self.estado_table)
+        self.estado_table.hide();self.estado_table_label.hide()
+        self.estado_table.textChanged.connect(self.change_r1_mode)
         self._r1_code=''
         self.r1_mode.currentIndexChanged.connect(self.change_r1_mode)
         self.cica_municipality.currentIndexChanged.connect(self.update_r1_availability);self.model.currentIndexChanged.connect(self.update_r1_availability);self.schema.currentTextChanged.connect(self.model_schema_selected)
@@ -117,12 +123,13 @@ class CandidateDialog(QDialog):
         self.r1_button.setEnabled(bool(code))
         if self._r1_code!=code:
             self._r1_code='';self.maxima_button.setEnabled(False);self.owner.invalidate()
-            self.r1_status.setText((('R1 temporal pendiente de cargar · ','R1 precargado pendiente de leer · ','Listado activos/cancelados pendiente de cargar · ')[self.r1_mode.currentIndex()])+code if code else 'Seleccione municipio antes de cargar el R1.')
+            self.r1_status.setText((('R1 temporal pendiente de cargar · ','R1 precargado pendiente de leer · ','Listado public pendiente de leer · ')[self.r1_mode.currentIndex()])+code if code else 'Seleccione municipio antes de cargar el R1.')
         self.update_proposal_availability()
 
     def change_r1_mode(self,*_):
+        self.estado_table.setVisible(self.r1_mode.currentIndex()==2);self.estado_table_label.setVisible(self.r1_mode.currentIndex()==2)
         self._r1_code='';self.maxima_button.setEnabled(False);self.owner.invalidate()
-        self.r1_button.setText(('2. Cargar R1 temporal','2. Leer R1 del municipio','2. Cargar listado activos/cancelados')[self.r1_mode.currentIndex()])
+        self.r1_button.setText(('2. Cargar R1 temporal','2. Leer R1 del municipio','2. Leer / actualizar listado public')[self.r1_mode.currentIndex()])
         self.update_r1_availability()
 
     def read_temporary_r1(self):
@@ -166,8 +173,34 @@ class CandidateDialog(QDialog):
         except Exception as error:QMessageBox.warning(self,'No se cargó el R1 temporal',str(error))
         self.update_proposal_availability()
 
+    def read_estado_public(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from .repository import repository_params
+        from .database import estado_database_records
+        from .core import build_maxima
+        code=self.reference_municipality()
+        if not code:return
+        self._r1_code='';self.owner.invalidate();self.maxima_button.setEnabled(False)
+        self.r1_status.setText('Leyendo listado public del municipio '+code+'…')
+        try:
+            params=repository_params();table=self.estado_table.text().strip()
+            result=self.run(lambda:build_maxima(estado_database_records(params,table,code)))
+            if not result.unique_npns:raise ValueError('No hay NPN válidos activos o cancelados para '+code+' en public.'+table+'.')
+            stamp=datetime.now(ZoneInfo('America/Bogota')).strftime('%d/%m/%Y %H:%M:%S')
+            origin=f'sentencias.public.{table} · municipio {code} · ACTIVO y CANCELADO · Consultado: {stamp}'
+            self.owner.source_municipality=code;self.owner.set_result(result,origin)
+            self._r1_code=code;self.maxima_button.setEnabled(True)
+            self.r1_status.setText(f'Leído · {origin} · {result.unique_npns:,} NPN únicos')
+        except Exception as error:
+            self.r1_status.setText('Listado public no disponible · '+code)
+            QMessageBox.warning(self,'No se leyó el listado public',str(error))
+        self.update_proposal_availability()
+
     def read_selected_r1(self):
-        if self.r1_mode.currentIndex() in (0,2):
+        if self.r1_mode.currentIndex()==2:
+            self.read_estado_public();return
+        if self.r1_mode.currentIndex()==0:
             self.read_temporary_r1();return
         from datetime import datetime
         from .repository import repository_params

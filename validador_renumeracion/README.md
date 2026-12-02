@@ -148,3 +148,10 @@ Al guardar un máximo adicional se regenera la propuesta y, si ya existe un arch
 - Integridad de no provisionales: en CICA y Modelo Interno, A debe conservar exactamente B cuando B no es provisional. Respeta las series 7xxx/8xxx confirmadas por el usuario. Los cambios indebidos aparecen en una pestaña independiente y en el Excel, con estado del predio y fila de origen. Los iguales se cuentan sin llenar la comparación de provisionales.
 - Opción 3 para máximos: listado Excel de activos y cancelados, con MUNICIPIO_CODIGO, NUMERO_PREDIAL y ESTADO. Filtra el municipio seleccionado, incorpora ambos estados y deduplica por NPN. No modifica ni sube el archivo a la base.
 - CICA: condición 5 cancelada con MODIFICACION_INSCRIPCION_CATASTRAL utiliza el NPN definitivo informado en numero_predial_renumerado. Se distingue como Asignado en CICA y conserva su procedencia; un dato inválido queda pendiente. No se propaga esa asignación a otros registros.
+
+
+## V1.2.1 · Referencia periódica en PostgreSQL
+
+La opción 3 consulta `sentencias.public.estado_predios`, con nombre de tabla editable. Requiere `municipio_codigo`, `numero_predial` (texto de 30 posiciones) y `estado` (ACTIVO/CANCELADO). Incluye ambos estados del municipio seleccionado y calcula máximos deduplicando el NPN. Usa la conexión habitual a sentencias, en modo de solo lectura. El plugin no importa ni actualiza la tabla.
+
+Después de actualizar o reemplazar los registros en PostgreSQL y confirmar la transacción, pulse **2. Leer / actualizar listado public** para recalcular la referencia y vuelva a generar la propuesta. Cada lectura usa una conexión y una instantánea nuevas; no depende de una copia local del Excel. Se registra la hora de consulta, que no se presenta como fecha de corte de los datos. Una lectura fallida invalida la referencia anterior.

@@ -141,3 +141,10 @@ Cuando 14–17 es provisional pero 18–21 no lo es, la propuesta modifica únic
 7. **Exportar.** Se conservan los criterios CICA, la procedencia R1 y los máximos adicionales en su propia hoja. Las columnas distinguen máximo R1/inicial, máximo adicional y máximo aplicado.
 
 Al guardar un máximo adicional se regenera la propuesta y, si ya existe un archivo comparado, se vuelve a comparar automáticamente con las filas cargadas. Quitar un adicional y guardar restaura el cálculo sin ese aporte. No se consulta de nuevo el Excel ni se escriben cambios en la base.
+
+
+## V1.2.0 · 02/12/2026
+
+- Integridad de no provisionales: en CICA y Modelo Interno, A debe conservar exactamente B cuando B no es provisional. Respeta las series 7xxx/8xxx confirmadas por el usuario. Los cambios indebidos aparecen en una pestaña independiente y en el Excel, con estado del predio y fila de origen. Los iguales se cuentan sin llenar la comparación de provisionales.
+- Opción 3 para máximos: listado Excel de activos y cancelados, con MUNICIPIO_CODIGO, NUMERO_PREDIAL y ESTADO. Filtra el municipio seleccionado, incorpora ambos estados y deduplica por NPN. No modifica ni sube el archivo a la base.
+- CICA: condición 5 cancelada con MODIFICACION_INSCRIPCION_CATASTRAL utiliza el NPN definitivo informado en numero_predial_renumerado. Se distingue como Asignado en CICA y conserva su procedencia; un dato inválido queda pendiente. No se propaga esa asignación a otros registros.

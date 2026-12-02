@@ -9,21 +9,22 @@ from qgis.PyQt.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushBut
     QTreeWidget,QTreeWidgetItem,QTabWidget,QComboBox,QLineEdit,QFileDialog,QMessageBox,QMenu,QWidgetAction,QCheckBox)
 from openpyxl import load_workbook,Workbook
 from openpyxl.styles import Font,PatternFill
-from .renumbering import read_comparison,compare_proposal,generate_proposal
+from .renumbering import read_comparison,compare_proposal,generate_proposal,check_non_provisional_unchanged
 
-PROPOSAL_FIELDS=[('Provisional','old'),('Definitivo esperado','new'),('Estado del predio','predio_state'),('Resultado','status'),('Observación','reason'),('Máximo manzana/vereda R1','base_m'),('Inicio manzana/vereda','next_m'),('Máximo terreno R1/inicial','r1_base_t'),('Máximo adicional','override_t'),('Máximo terreno aplicado','base_t'),('Inicio terreno','next_t')]
-COMPARE_FIELDS=[('Provisional','old'),('Definitivo esperado','expected'),('Definitivo del archivo','actual'),('Estado del predio','predio_state'),('Resultado','status'),('Observación','reason'),('Máximo manzana/vereda R1','base_m'),('Inicio manzana/vereda','next_m'),('Máximo terreno R1/inicial','r1_base_t'),('Máximo adicional','override_t'),('Máximo terreno aplicado','base_t'),('Inicio terreno','next_t'),('Fila Excel','line')]
+PROPOSAL_FIELDS=[('Provisional','old'),('Definitivo esperado','new'),('Estado del predio','predio_state'),('Origen del número','assignment_source'),('Resultado','status'),('Observación','reason'),('Máximo manzana/vereda referencia','base_m'),('Inicio manzana/vereda','next_m'),('Máximo terreno referencia/inicial','r1_base_t'),('Máximo adicional','override_t'),('Máximo terreno aplicado','base_t'),('Inicio terreno','next_t')]
+COMPARE_FIELDS=[('Provisional','old'),('Definitivo esperado','expected'),('Definitivo del archivo','actual'),('Estado del predio','predio_state'),('Origen del número','assignment_source'),('Resultado','status'),('Observación','reason'),('Máximo manzana/vereda referencia','base_m'),('Inicio manzana/vereda','next_m'),('Máximo terreno referencia/inicial','r1_base_t'),('Máximo adicional','override_t'),('Máximo terreno aplicado','base_t'),('Inicio terreno','next_t'),('Fila Excel','line')]
 
 
 
 class ProposalDialog(QDialog):
     def __init__(self,proposal,context,parent):
-        super().__init__(parent);self.proposal=proposal;self.context=context;self.file_rows=[];self.invalid_rows=[];self.comparison=[];self.filename=''
+        super().__init__(parent);self.proposal=proposal;self.context=context;self.file_rows=[];self.invalid_rows=[];self.comparison=[];self.filename='';self.integrity_errors=[];self.integrity_stats={'checked':0,'unchanged':0,'changed':0}
+        self.source_states=(getattr(parent,'result',None) or {}).get('states_by_npn',{})
         self.by_old={row['old']:row for row in proposal};self.column_filters={'Propuesta':{},'Comparación':{}}
         self.fields={'Propuesta':[('Prefijo territorial','territory'),('Agrupación','grouping')]+PROPOSAL_FIELDS,'Comparación':[('Prefijo territorial','territory'),('Agrupación','grouping')]+COMPARE_FIELDS}
         reference=getattr(getattr(parent,'owner',None),'result',None)
         self.reference=reference;self.terrain_overrides={};self.applied_090x=False;self.compared=False
-        self.generation_rows=[(row['old'],row.get('predio_state')) for row in proposal]
+        self.generation_rows=[(row['old'],row.get('predio_state'),row.get('source_metadata',{})) for row in proposal]
         self.generation_cica_prefixes=getattr(parent,'cica_prefixes','789')
         self.generation_model='Modelo Interno' if hasattr(parent,'model') and parent.model.currentText()!='CICA' else 'CICA'
         self.prefix_max={row['prefix13']:int(row['max_m']) for row in reference.prefixes} if reference is not None else {}
@@ -38,7 +39,7 @@ class ProposalDialog(QDialog):
         origin=QLabel(context);origin.setWordWrap(True);layout.addWidget(origin)
         note=ProvisionalLabel('Propuesta de consulta: no modifica la base. Consecutivos sin saltos, en orden de provisionales. Excel de comparación: A = nuevo; B = provisional. Los pendientes no se aprueban. «Coincide» compara archivo y propuesta; no acredita cambios aplicados en la base.');note.setWordWrap(True);layout.addWidget(note)
         totals=Counter(row['status'] for row in proposal)
-        self.summary=ProvisionalLabel(f'Provisionales en la propuesta: {len(proposal)} · Generados: {totals["Generado"]} · Pendientes: {totals["Pendiente"]}');self.summary.setWordWrap(True);layout.addWidget(self.summary)
+        self.summary=ProvisionalLabel(f'Provisionales en la propuesta: {len(proposal)} · Asignados en CICA: {totals["Asignado en CICA"]} · Generados: {totals["Generado"]} · Pendientes: {totals["Pendiente"]}');self.summary.setWordWrap(True);layout.addWidget(self.summary)
         self.take_090x=QCheckBox('4.1 Tomar terrenos 090x (0900–0909), condición 9, como máximos R1');self.take_090x.setChecked(False);self.take_090x.setEnabled(reference is not None and bool(proposal));self.take_090x.toggled.connect(self.recalculate);layout.addWidget(self.take_090x)
         self.overrides_button=QPushButton('4.2 Máximo adicional por manzana/vereda…');self.overrides_button.setEnabled(reference is not None and bool(proposal));self.overrides_button.clicked.connect(self.edit_maximum_overrides);layout.addWidget(self.overrides_button)
         self.override_status=QLabel('Máximos adicionales: ninguno.');layout.addWidget(self.override_status)
@@ -54,7 +55,9 @@ class ProposalDialog(QDialog):
         self.tabs=QTabWidget();self.views={}
         for name,fields in self.fields.items():
             tree=QTreeWidget();tree.setRootIsDecorated(True);tree.setAlternatingRowColors(True);tree.setHeaderLabels([label+' ▾' for label,_ in fields]);tree.header().setSectionsClickable(True);tree.header().sectionClicked.connect(lambda column,view=name:self.open_column_filter(view,column));self.tabs.addTab(tree,name);self.views[name]=tree
-        self.invalid=QTreeWidget();self.invalid.setRootIsDecorated(False);self.invalid.setHeaderLabels(['Fila Excel','A · Nuevo','B · Provisional','Motivo']);self.tabs.addTab(self.invalid,'Filas no utilizadas');layout.addWidget(self.tabs,1)
+        self.invalid=QTreeWidget();self.invalid.setRootIsDecorated(False);self.invalid.setHeaderLabels(['Fila Excel','A · Nuevo','B · Provisional','Motivo']);self.tabs.addTab(self.invalid,'Filas no utilizadas')
+        self.integrity=QTreeWidget();self.integrity.setRootIsDecorated(False);self.integrity.setHeaderLabels(['Número original no provisional','Estado del predio','Esperado: sin cambio','Número del archivo','Resultado','Fila Excel']);self.tabs.addTab(self.integrity,'Integridad no provisionales');layout.addWidget(self.tabs,1)
+        self.integrity_status=QLabel('Integridad: pendiente de comparar. Los números no provisionales deben quedar iguales.');self.integrity_status.setWordWrap(True);layout.addWidget(self.integrity_status)
         row=QHBoxLayout();export=QPushButton('7. Exportar propuesta y comparación');export.clicked.connect(self.export);row.addWidget(export);self.logic_button=QPushButton('0. Ver lógica de renumeración');self.logic_button.clicked.connect(lambda:show_renumbering_logic(self));row.addWidget(self.logic_button);row.addStretch();close=QPushButton('8. Cerrar propuesta');close.clicked.connect(self.accept);row.addWidget(close);layout.addLayout(row)
         self.sheet.currentTextChanged.connect(self.clear_comparison);self.tabs.currentChanged.connect(self.update_filters);self.status_filter.currentIndexChanged.connect(self.render);self.search.textChanged.connect(self.render);self.update_filters()
 
@@ -66,6 +69,10 @@ class ProposalDialog(QDialog):
                 for child in range(sector.childCount()):sector.child(child).setExpanded(level>=2)
 
     def update_comparison_status(self):
+        self.integrity_errors,self.integrity_stats=check_non_provisional_unchanged(self.file_rows,self.generation_model,self.generation_cica_prefixes,self.source_states)
+        stats=self.integrity_stats
+        self.integrity_status.setText(f'Integridad de no provisionales: {stats["checked"]} filas comprobadas · {stats["unchanged"]} sin cambio · {stats["changed"]} modificadas indebidamente.')
+        self.tabs.setTabText(3,f'Integridad no provisionales ({stats["changed"]})')
         counts=Counter(row['status'] for row in self.comparison if row['old'] in self.by_old)
         omitted=sum(row['old'] not in self.by_old for row in self.file_rows)
         self.file_status.setText(Path(self.filename).name+' · hoja '+self.sheet.currentText()+' · '+' · '.join(f'{key}: {count}' for key,count in sorted(counts.items()))+f' · Filas inválidas: {len(self.invalid_rows)} · Fuera del alcance omitidos: {omitted}')
@@ -86,7 +93,7 @@ class ProposalDialog(QDialog):
             proposal=self.parent().run(lambda:generate_proposal(self.generation_rows,self.reference,self.generation_model,checked,self.generation_cica_prefixes,self.terrain_overrides))
             self.proposal=proposal;self.by_old={row['old']:row for row in proposal};self.applied_090x=checked
             totals=Counter(row['status'] for row in proposal)
-            self.summary.setText(f'Provisionales en la propuesta: {len(proposal)} · Generados: {totals["Generado"]} · Pendientes: {totals["Pendiente"]}')
+            self.summary.setText(f'Provisionales en la propuesta: {len(proposal)} · Asignados en CICA: {totals["Asignado en CICA"]} · Generados: {totals["Generado"]} · Pendientes: {totals["Pendiente"]}')
             self.policy_status.setText(('Incluidos' if checked else 'Excluidos')+' del máximo de terreno: 0900–0909 con condición 9. Máximos de manzana/vereda sin cambios.')
             if self.compared:
                 self.comparison=compare_proposal(proposal,self.file_rows,only_provisionals=True);self.update_comparison_status()
@@ -97,11 +104,14 @@ class ProposalDialog(QDialog):
 
     def clear_comparison(self,*_):
         self.compared=False;self.comparison=[];self.file_rows=[];self.invalid_rows=[];self.invalid.clear()
+        self.integrity_errors=[];self.integrity_stats={'checked':0,'unchanged':0,'changed':0};self.integrity.clear();self.tabs.setTabText(3,'Integridad no provisionales');self.integrity_status.setText('Integridad: pendiente de comparar.')
         self.update_filters()
         if self.filename:self.file_status.setText(Path(self.filename).name+' · hoja '+self.sheet.currentText()+' · pendiente de comparar.')
 
     def update_filters(self,*_):
         data=[row for row in self.comparison if row['old'] in self.by_old] if self.tabs.currentIndex()==1 else self.proposal
+        if self.tabs.currentIndex()>1:data=[]
+        self.status_filter.setEnabled(self.tabs.currentIndex() in (0,1))
         self.status_filter.blockSignals(True);self.status_filter.clear();self.status_filter.addItem('Todos los resultados','')
         for status in sorted({row['status'] for row in data}):self.status_filter.addItem(status,status)
         self.status_filter.blockSignals(False);self.render()
@@ -116,7 +126,7 @@ class ProposalDialog(QDialog):
 
     def enriched(self,row):
         target=self.by_old[row['old']];maximum=self.prefix_max.get(row['old'][:13]);terrain=target.get('base_t')
-        return dict(row,predio_state=target.get('predio_state','SIN INFORMACIÓN'),territory=row['old'][:17],grouping=('Vereda' if row['old'][5:7]=='00' else 'Manzana')+' (1–17)',base_m=self.code(maximum),next_m=self.following(maximum),r1_base_t=self.code(target.get('r1_base_t',target.get('base_t'))),override_t=(self.code(target.get('override_t')) if target.get('override_t') is not None else '—'),base_t=('Se conserva '+row['old'][17:21] if target.get('terrain_preserved') else self.code(terrain)),next_t=('No aplica' if target.get('terrain_preserved') else self.following(terrain)))
+        return dict(row,assignment_source=target.get('assignment_source','Proyección desde referencia'),predio_state=target.get('predio_state','SIN INFORMACIÓN'),territory=row['old'][:17],grouping=('Vereda' if row['old'][5:7]=='00' else 'Manzana')+' (1–17)',base_m=self.code(maximum),next_m=self.following(maximum),r1_base_t=self.code(target.get('r1_base_t',target.get('base_t'))),override_t=(self.code(target.get('override_t')) if target.get('override_t') is not None else '—'),base_t=('Asignación existente CICA' if target.get('assignment_source')=='CICA.numero_predial_renumerado' else 'Se conserva '+row['old'][17:21] if target.get('terrain_preserved') else self.code(terrain)),next_t=('No aplica' if target.get('terrain_preserved') or target.get('assignment_source')=='CICA.numero_predial_renumerado' else self.following(terrain)))
 
     def visible_data(self,name):
         data=self.proposal if name=='Propuesta' else self.comparison
@@ -210,6 +220,14 @@ class ProposalDialog(QDialog):
                 active=self.column_filters[name].get(column,'');tree.headerItem().setText(column,label+(' [filtro] ▾' if active else ' ▾'));tree.headerItem().setToolTip(column,'Contiene: '+active if active else 'Pulse para filtrar esta columna')
                 tree.resizeColumnToContents(column)
             tree.setUpdatesEnabled(True)
+        self.integrity.clear()
+        needle=self.search.text().strip().casefold()
+        for row in self.integrity_errors:
+            if needle and needle not in ' '.join(str(value) for value in row.values()).casefold():continue
+            item=QTreeWidgetItem([str(row[key]) for key in ('old','predio_state','expected','actual','status','line')])
+            for column in range(6):item.setForeground(column,QColor('#BE594D'))
+            self.integrity.addTopLevelItem(item)
+        for column in range(self.integrity.columnCount()):self.integrity.resizeColumnToContents(column)
         self.apply_view_level()
 
     def choose_file(self):
@@ -226,6 +244,7 @@ class ProposalDialog(QDialog):
     def compare(self):
         if not self.filename:return
         self.compared=False;self.comparison=[];self.file_rows=[];self.invalid_rows=[];self.invalid.clear()
+        self.integrity_errors=[];self.integrity_stats={'checked':0,'unchanged':0,'changed':0};self.integrity.clear();self.tabs.setTabText(3,'Integridad no provisionales');self.integrity_status.setText('Integridad: pendiente de comparar.')
         try:
             filename=self.filename;sheet=self.sheet.currentText()
             rows,invalid=self.parent().run(lambda:read_comparison(filename,sheet))
@@ -247,8 +266,8 @@ class ProposalDialog(QDialog):
             for status,count in sorted(Counter(r['status'] for r in self.proposal).items()):summary.append(['Propuesta completa · '+status,count])
             for status,count in sorted(Counter(r['status'] for r in self.visible_data('Propuesta')).items()):summary.append(['Propuesta visible · '+status,count])
             for status,count in sorted(Counter(r['status'] for r in self.visible_data('Comparación')).items()):summary.append(['Comparación · '+status,count])
-            sheet=book.create_sheet('Renumeracion');sheet.append(['Nuevo esperado','Provisional','Estado del predio','Resultado','Observación'])
-            for row in self.visible_data('Propuesta'):sheet.append([row['new'],row['old'],row.get('predio_state','SIN INFORMACIÓN'),row['status'],row['reason']])
+            sheet=book.create_sheet('Renumeracion');sheet.append(['Nuevo esperado','Provisional','Estado del predio','Origen del número','Resultado','Observación'])
+            for row in self.visible_data('Propuesta'):sheet.append([row['new'],row['old'],row.get('predio_state','SIN INFORMACIÓN'),row.get('assignment_source',''),row['status'],row['reason']])
             audit=book.create_sheet('Bases R1');audit.append([label for label,_ in PROPOSAL_FIELDS])
             for row in self.visible_data('Propuesta'):audit.append([row.get(key) for _,key in PROPOSAL_FIELDS])
             sheet=book.create_sheet('Comparacion');sheet.append([label for label,_ in COMPARE_FIELDS])
@@ -257,6 +276,12 @@ class ProposalDialog(QDialog):
             for name in self.fields:
                 for item in self.group_summary(self.visible_data(name)):groups.append([name,item['prefix9'],item['part10_13'],item['prefix13'],item['count'],item['max_m'],item['next_m'],item['blocks']])
             summary.append(['Fuera del alcance omitidos',sum(row['old'] not in self.by_old for row in self.file_rows)]);summary.append(['Vista del filtro de resultado',self.tabs.tabText(self.tabs.currentIndex())]);summary.append(['Filtros de columnas',str(self.column_filters)]);summary.append(['Búsqueda',self.search.text()]);summary.append(['Filtro de resultado',self.status_filter.currentText()])
+            integrity=book.create_sheet('Integridad no provisionales');integrity.append(['Número original no provisional','Estado del predio','Esperado sin cambio','Número del archivo','Resultado','Fila Excel','Motivo'])
+            for row in self.integrity_errors:integrity.append([row[key] for key in ('old','predio_state','expected','actual','status','line','reason')])
+            for key,value in self.integrity_stats.items():summary.append(['Integridad no provisionales · '+key,value])
+            assignments=book.create_sheet('Asignaciones CICA');assignments.append(['Provisional','Número asignado en CICA','Estado','Tipo mutación','Origen'])
+            for row in self.proposal:
+                if row.get('assignment_source')=='CICA.numero_predial_renumerado':assignments.append([row['old'],row['new'],row['predio_state'],row.get('source_metadata',{}).get('tipo_mutacion',''),row['assignment_source']])
             extras=book.create_sheet('Maximos adicionales');extras.append(['Manzana/vereda (1–17)','Máximo adicional','NPN de referencia','Observación'])
             for block,data in sorted(self.terrain_overrides.items()):extras.append([block,data['max_t'],data.get('npn',''),data.get('note','')])
             summary.append(['Manzanas/veredas con máximo adicional',len(self.terrain_overrides)])

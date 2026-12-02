@@ -16,7 +16,7 @@ from .exporter import export_maxima,ZONE_FIELDS,BLOCK_FIELDS
 class MaximaDialog(QDialog):
     def __init__(self,parent=None):
         super().__init__(parent)
-        self.setWindowTitle(TITLE+' · Máximos R1')
+        self.setWindowTitle(TITLE+' · Máximos de referencia')
         self.setWindowFlags(self.windowFlags()|Qt.WindowMinimizeButtonHint|Qt.WindowMaximizeButtonHint)
         self.resize(1200,820)
         self.result=None;self.busy=False;self.origin='';self.header_row=1;self._passwords={}
@@ -24,7 +24,7 @@ class MaximaDialog(QDialog):
         self.setStyleSheet('QDialog { background: #F3F6FA; } QLabel { color: #17324D; } QPushButton { background: #0066B3; color: white; padding: 7px 11px; border-radius: 5px; } QPushButton:disabled { background: #E9ECEF; color: #7B8490; } QTreeWidget { background: white; alternate-background-color: #F3F8FC; } QHeaderView::section { background: #0066B3; color: white; padding: 6px; }')
         outer=QVBoxLayout(self)
         self.build_title=QLabel(TITLE);self.build_title.setStyleSheet('font-weight: bold; color: #0066B3;');outer.addWidget(self.build_title)
-        title=QLabel('Máximos de manzana y terreno del R1');title.setStyleSheet('font-size: 22px; font-weight: bold; color: #0066B3;');outer.addWidget(title)
+        title=QLabel('Máximos de manzana y terreno de la referencia');title.setStyleSheet('font-size: 22px; font-weight: bold; color: #0066B3;');outer.addWidget(title)
         note=QLabel('Solo consulta. Manzana: posiciones 14–17; terreno: 18–21. Zona–sector: posiciones 6–9. El máximo de manzana se calcula por prefijo 1–13 y el de terreno por manzana completa 1–17.');note.setWordWrap(True);outer.addWidget(note)
         self.inputs=QWidget();form=QFormLayout(self.inputs);form.setContentsMargins(0,4,0,4)
         self.source_mode=QComboBox();self.source_mode.addItems(['Opción 1: Archivos r1 y r2 cargados por usuario','Opción 2: Archivos r1 y r2 precargados - Sin fecha seleccionada','Opción 3: Archivos r1 y r2 cargados en "Public" de la base seleccionada']);form.addRow('Origen del R1',self.source_mode)
@@ -217,7 +217,7 @@ class MaximaDialog(QDialog):
             self.status.setText('No se completó la consulta.');QMessageBox.warning(self,'No se pudo leer el R1',str(error))
 
     def set_result(self,result,origin):
-        self.result=result;self.origin=origin;self.origin_label.setText('R1 de referencia: '+origin)
+        self.result=result;self.origin=origin;self.origin_label.setText('Referencia de máximos: '+origin)
         self.counts.setText(f'Leídos: {result.source_rows:,} · NPN únicos válidos: {result.unique_npns:,} · Duplicados excluidos: {result.duplicates:,} · Vacíos: {result.blanks:,} · Inválidos: {len(result.invalid):,}'.replace(',','.'))
         self.municipality.blockSignals(True);self.municipality.clear()
         codes=sorted({row['municipality'] for row in result.zones},key=lambda code:(*self.catalog.get(code,('','')),code))

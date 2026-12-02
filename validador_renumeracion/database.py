@@ -99,7 +99,7 @@ def source_records(params,model,schema,municipality='',zones=None):
             with connection.cursor() as cursor:
                 cursor.execute("SET LOCAL statement_timeout='90s'")
                 if model=='CICA':cica_access(cursor)
-                cursor.execute("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=%s AND lower(table_name)=%s AND lower(column_name) IN ('numero_predial','numero_predial_nacional','estado','t_id') ORDER BY CASE WHEN lower(column_name)='numero_predial' THEN 0 ELSE 1 END",(schema,expected))
+                cursor.execute("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=%s AND lower(table_name)=%s AND lower(column_name) IN ('numero_predial','numero_predial_nacional','estado','t_id','tipo_mutacion','numero_predial_renumerado') ORDER BY CASE WHEN lower(column_name)='numero_predial' THEN 0 ELSE 1 END",(schema,expected))
                 fields=cursor.fetchall()
                 npn_fields=[(table,column) for table,column in fields if column.lower() in ('numero_predial','numero_predial_nacional')]
                 if not npn_fields:raise ValueError('No se encontró '+schema+'.'+expected+' con columna de número predial accesible.')
@@ -108,7 +108,11 @@ def source_records(params,model,schema,municipality='',zones=None):
                 state_expression,state_args=source_state_expression(cursor,schema,model,columns)
             with connection.cursor(name='provisional_reader') as cursor:
                 cursor.itersize=2000
-                query=sql.SQL('SELECT {c}::text, {state} AS predio_estado FROM {s}.{t} AS p').format(c=sql.Identifier(column),state=state_expression,s=sql.Identifier(schema),t=sql.Identifier(table))
+                extra=sql.SQL('')
+                if model=='CICA':
+                    for name in ('tipo_mutacion','numero_predial_renumerado'):
+                        extra+=sql.SQL(', {}::text').format(sql.Identifier('p',columns[name])) if name in columns else sql.SQL(', NULL::text')
+                query=sql.SQL('SELECT {c}::text, {state} AS predio_estado{extra} FROM {s}.{t} AS p').format(c=sql.Identifier(column),state=state_expression,extra=extra,s=sql.Identifier(schema),t=sql.Identifier(table))
                 filters=[];args=list(state_args)
                 if model=='CICA':
                     filters.append(sql.SQL('{}=%s AND {}=%s').format(sql.Identifier('etapa'),sql.Identifier('estado_control')))
@@ -123,7 +127,10 @@ def source_records(params,model,schema,municipality='',zones=None):
                     filters.append(sql.SQL('left(trim({}::text),5)=%s').format(sql.Identifier(column)));args.append(municipality)
                 if filters:query+=sql.SQL(' WHERE ')+sql.SQL(' AND ').join(filters)
                 cursor.execute(query,tuple(args))
-                for number,row in enumerate(cursor,1):yield number,row[0],row[1] if len(row)>1 else None
+                for number,row in enumerate(cursor,1):
+                    record=(number,row[0],row[1] if len(row)>1 else None)
+                    if model=='CICA' and len(row)>=4:record+=({'tipo_mutacion':row[2],'numero_predial_renumerado':row[3]},)
+                    yield record
 
 
 def cica_municipalities(params):

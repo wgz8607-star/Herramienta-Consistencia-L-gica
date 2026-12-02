@@ -19,8 +19,10 @@ la palabra <b>cancelación</b>, sin distinguir mayúsculas ni tilde; si no la ti
 Si no se puede consultar esa relación, se informa SIN INFORMACIÓN.</p>
 <p><span class="provisional">Provisional CICA:</span> 9 en posición 14 o 18; las series 7xxx y 8xxx se confirman por separado antes de comprobar.
 <span class="provisional">Provisional Modelo Interno:</span> una letra en posición 14 o 18.</p>
+<p><b>Asignación existente en CICA:</b> si la condición (posición 22) es 5, el estado es CANCELADO y tipo_mutacion es MODIFICACION_INSCRIPCION_CATASTRAL, se usa exactamente numero_predial_renumerado cuando contiene un NPN definitivo válido. Un valor ausente, contradictorio o todavía provisional queda pendiente. Esta asignación corresponde únicamente al registro informado.</p>
+<p><b>Integridad de no provisionales:</b> en CICA y Modelo Interno, cuando B no es provisional según los criterios seleccionados, A debe ser idéntico a B en sus 30 posiciones. La pestaña Integridad no provisionales y la exportación muestran los cambios indebidos; los registros iguales se contabilizan sin ampliar el listado.</p>
 <h2>2. Referencia R1 y alcance</h2>
-<p>La referencia es el <b>R1 leído para el mismo municipio</b>, cargado temporalmente en el plugin desde Excel/TXT o seleccionado entre precargados. Se pueden añadir máximos de terreno conocidos posteriores al corte.
+<p>La referencia es el <b>R1 leído para el mismo municipio</b>, cargado temporalmente en el plugin desde Excel/TXT o seleccionado entre precargados. La opción 3 permite cargar un listado Excel con MUNICIPIO_CODIGO, NUMERO_PREDIAL y ESTADO: utiliza activos y cancelados del municipio seleccionado, sin duplicar NPN. Se pueden añadir máximos de terreno conocidos posteriores al corte.
 Solo se propone la renumeración de las zonas seleccionadas entre los provisionales identificados.</p>
 <table><tr><th>Posiciones del NPN</th><th>Uso</th></tr>
 <tr><td>1–5</td><td>Municipio DIVIPOLA</td></tr>

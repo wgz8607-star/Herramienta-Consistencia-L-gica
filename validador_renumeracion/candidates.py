@@ -11,7 +11,7 @@ def predio_state(value):
 def identify_candidates(records,model,cica_prefixes='789'):
     if model not in ('CICA','Modelo Interno'):raise ValueError('Fuente no reconocida.')
     cica_prefixes=normalize_cica_prefixes(cica_prefixes)
-    seen=set();rows=[];invalid=[];duplicates=total=0;states=defaultdict(set)
+    seen=set();rows=[];invalid=[];duplicates=total=0;states=defaultdict(set);metadata=defaultdict(set)
     for record in records:
         number,raw=record[:2]
         state=predio_state(record[2] if len(record)>2 else None)
@@ -22,6 +22,11 @@ def identify_candidates(records,model,cica_prefixes='789'):
         if model=='CICA' and not npn.isdigit():
             invalid.append((number,npn,'CICA requiere NPN numérico'));continue
         states[npn].add(state)
+        extra=record[3] if len(record)>3 and isinstance(record[3],dict) else {}
+        mutation=str(extra.get('tipo_mutacion') or '').strip().upper()
+        renumbered=extra.get('numero_predial_renumerado')
+        renumbered=renumbered.strip() if isinstance(renumbered,str) else ''
+        metadata[npn].add((mutation,renumbered))
         if npn in seen:duplicates+=1;continue
         seen.add(npn)
         provisional=lambda value:is_provisional(value,model,cica_prefixes)
@@ -30,8 +35,8 @@ def identify_candidates(records,model,cica_prefixes='789'):
         kind='Manzana y terreno' if manzana and terreno else 'Manzana' if manzana else 'Terreno'
         pending='Condición '+npn[21]+': revisión especial pendiente' if npn[21] in '89' else 'Provisional identificado'
         rows.append((npn,npn[:5],npn[5:7],npn[:13],npn[13:17],npn[:17],npn[17:21],kind,npn[21],pending))
-    rows=[row+(next(iter(states[row[0]])) if len(states[row[0]])==1 else 'ESTADO INCONSISTENTE',) for row in rows]
-    return {'total':total,'unique':len(seen),'duplicates':duplicates,'invalid':invalid,'rows':sorted(rows)}
+    rows=[row+(next(iter(states[row[0]])) if len(states[row[0]])==1 else 'ESTADO INCONSISTENTE', {'tipo_mutacion':sorted(metadata[row[0]])[0][0],'numero_predial_renumerado':sorted(metadata[row[0]])[0][1],'conflict':len(metadata[row[0]])>1}) for row in rows]
+    return {'total':total,'unique':len(seen),'duplicates':duplicates,'invalid':invalid,'rows':sorted(rows),'states_by_npn':{number:next(iter(values)) if len(values)==1 else 'ESTADO INCONSISTENTE' for number,values in states.items()}}
 
 
 def candidate_statistics(rows):

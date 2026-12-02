@@ -59,12 +59,12 @@ class CandidateDialog(QDialog):
         self.export=QPushButton('3.3 Exportar diagnóstico a Excel');self.export.setEnabled(False)
         export_actions=QHBoxLayout();export_actions.addWidget(self.export);self.logic_button=QPushButton('0. Ver lógica de renumeración');self.logic_button.clicked.connect(lambda:show_renumbering_logic(self));export_actions.addWidget(self.logic_button);layout.addLayout(export_actions)
         self.r1_status=QLabel('Seleccione municipio para cargar o leer el R1.');self.r1_status.setWordWrap(True)
-        self.r1_mode=QComboBox();self.r1_mode.addItems(['Opción 1: R1 cargado por usuario · temporal','Opción 2: R1 precargado del municipio'])
-        form.insertRow(form.getWidgetPosition(self.cica_municipality)[0]+1,'2. Origen R1',self.r1_mode)
+        self.r1_mode=QComboBox();self.r1_mode.addItems(['Opción 1: R1 cargado por usuario · temporal','Opción 2: R1 precargado del municipio','Opción 3: Listado de predios activos y cancelados · archivo'])
+        form.insertRow(form.getWidgetPosition(self.cica_municipality)[0]+1,'2. Fuente para máximos',self.r1_mode)
         self.r1_button=QPushButton('2. Cargar R1 temporal');self.r1_button.clicked.connect(self.read_selected_r1)
-        self.maxima_button=QPushButton('2.1 Consultar máximos del R1');self.maxima_button.clicked.connect(self.open_r1);self.maxima_button.setEnabled(False)
+        self.maxima_button=QPushButton('2.1 Consultar máximos de referencia');self.maxima_button.clicked.connect(self.open_r1);self.maxima_button.setEnabled(False)
         r1_row=QHBoxLayout();r1_row.addWidget(self.r1_status,1);r1_row.addWidget(self.r1_button);r1_row.addWidget(self.maxima_button)
-        form.insertRow(form.getWidgetPosition(self.r1_mode)[0]+1,'Referencia R1',r1_row)
+        form.insertRow(form.getWidgetPosition(self.r1_mode)[0]+1,'Referencia de máximos',r1_row)
         self._r1_code=''
         self.r1_mode.currentIndexChanged.connect(self.change_r1_mode)
         self.cica_municipality.currentIndexChanged.connect(self.update_r1_availability);self.model.currentIndexChanged.connect(self.update_r1_availability);self.schema.currentTextChanged.connect(self.model_schema_selected)
@@ -117,12 +117,12 @@ class CandidateDialog(QDialog):
         self.r1_button.setEnabled(bool(code))
         if self._r1_code!=code:
             self._r1_code='';self.maxima_button.setEnabled(False);self.owner.invalidate()
-            self.r1_status.setText(('R1 temporal pendiente de cargar · ' if self.r1_mode.currentIndex()==0 else 'R1 precargado pendiente de leer · ')+code if code else 'Seleccione municipio antes de cargar el R1.')
+            self.r1_status.setText((('R1 temporal pendiente de cargar · ','R1 precargado pendiente de leer · ','Listado activos/cancelados pendiente de cargar · ')[self.r1_mode.currentIndex()])+code if code else 'Seleccione municipio antes de cargar el R1.')
         self.update_proposal_availability()
 
     def change_r1_mode(self,*_):
         self._r1_code='';self.maxima_button.setEnabled(False);self.owner.invalidate()
-        self.r1_button.setText('2. Cargar R1 temporal' if self.r1_mode.currentIndex()==0 else '2. Leer R1 del municipio')
+        self.r1_button.setText(('2. Cargar R1 temporal','2. Leer R1 del municipio','2. Cargar listado activos/cancelados')[self.r1_mode.currentIndex()])
         self.update_r1_availability()
 
     def read_temporary_r1(self):
@@ -132,14 +132,18 @@ class CandidateDialog(QDialog):
         from .core import build_maxima
         code=self.reference_municipality()
         if not code:return
-        filename,_=QFileDialog.getOpenFileName(self,'2. Cargar R1 temporal','','R1 (*.xlsx *.txt *.TXT)')
+        is_estado=self.r1_mode.currentIndex()==2
+        label='Listado de predios activos/cancelados' if is_estado else 'R1 temporal'
+        filename,_=QFileDialog.getOpenFileName(self,'2. Cargar '+label,'','Excel (*.xlsx)' if is_estado else 'R1 (*.xlsx *.txt *.TXT)')
         if not filename:return
         self._r1_code='';self.owner.invalidate();self.maxima_button.setEnabled(False)
         try:
-            dialog=TemporaryR1Dialog(filename,self)
+            dialog=TemporaryR1Dialog(filename,self,reference_type='EstadoPredios') if is_estado else TemporaryR1Dialog(filename,self)
             if dialog.exec_()!=QDialog.Accepted:self.update_r1_availability();return
             sheet=dialog.sheet.currentText() if Path(filename).suffix.lower()=='.xlsx' else ''
             header=dialog.header;column=dialog.column.currentData() or 0
+            municipality_column=dialog.municipality_column;state_column=dialog.state_column;stats={}
+            self.r1_status.setText('Leyendo '+label+' del municipio '+code+'…')
             def read():
                 skipped=[0]
                 def records():
@@ -147,19 +151,23 @@ class CandidateDialog(QDialog):
                         if isinstance(raw,str) and len(raw.strip())==30 and raw.strip()[:5].isdigit() and raw.strip()[:5]!=code:
                             skipped[0]+=1;continue
                         yield number,raw
-                result=build_maxima(records())
+                if is_estado:
+                    from .estado_predios import estado_records
+                    result=build_maxima(estado_records(filename,sheet,header,column,municipality_column,state_column,code,stats))
+                    skipped[0]=stats['other_municipalities']
+                else:result=build_maxima(records())
                 if not result.unique_npns:raise ValueError('El archivo no contiene NPN válidos del municipio '+code+'.')
                 return result,skipped[0]
             result,skipped=self.run(read)
             self.owner.source_municipality=code
-            self.owner.set_result(result,f'R1 temporal · {Path(filename).name} · hoja {sheet or "TXT"} · municipio {code} · Otros municipios omitidos: {skipped}')
+            self.owner.set_result(result,f'{label} · {Path(filename).name} · hoja {sheet or "TXT"} · municipio {code} · Otros municipios omitidos: {skipped}'+(f' · Filas activas: {stats["active_rows"]} · Filas canceladas: {stats["cancelled_rows"]} · Estado desconocido: {stats["unknown_state"]} · Municipio inconsistente: {stats["municipality_mismatch"]}' if is_estado else ''))
             self._r1_code=code;self.maxima_button.setEnabled(True)
-            self.r1_status.setText(f'Leído · R1 temporal: {Path(filename).name} · {code} · {result.unique_npns:,} NPN únicos · Otros municipios omitidos: {skipped}')
+            self.r1_status.setText(f'Leído · {label}: {Path(filename).name} · {code} · {result.unique_npns:,} NPN únicos · Otros municipios omitidos: {skipped}')
         except Exception as error:QMessageBox.warning(self,'No se cargó el R1 temporal',str(error))
         self.update_proposal_availability()
 
     def read_selected_r1(self):
-        if self.r1_mode.currentIndex()==0:
+        if self.r1_mode.currentIndex() in (0,2):
             self.read_temporary_r1();return
         from datetime import datetime
         from .repository import repository_params
@@ -385,7 +393,7 @@ class CandidateDialog(QDialog):
             self.scope_status.setText(f'Provisionales: {len(rows)} · {len({row[0][:21] for row in rows})} terrenos distintos ({terrain_changes} por renumerar, {preserved} se conservan) · {new_blocks} manzanas/veredas nuevas · Activos: {active} · Cancelados: {cancelled} · Otros/sin información: {len(rows)-active-cancelled}. Solo los grupos de terreno provisionales consumen consecutivo.')
         same=bool(rows) and bool(self._r1_code) and {row[0][:5] for row in rows}=={self._r1_code}
         self.propose_button.setEnabled(same and self.owner.result is not None)
-        if rows and not same:self.propose_button.setToolTip('Lea el R1 del mismo municipio de los provisionales seleccionados.')
+        if rows and not same:self.propose_button.setToolTip('Cargue la referencia de máximos del mismo municipio de los provisionales seleccionados.')
         else:self.propose_button.setToolTip('Generar una propuesta de consulta; no modifica la base.')
 
     def open_proposal(self):
@@ -393,12 +401,12 @@ class CandidateDialog(QDialog):
         from .proposal_dialog import ProposalDialog
         rows=list(self.selected_candidate_rows());r1=self.owner.result
         if not rows or r1 is None or {row[0][:5] for row in rows}!={self._r1_code}:
-            QMessageBox.warning(self,'Referencia pendiente','Lea el R1 del mismo municipio y seleccione al menos una zona.');return
+            QMessageBox.warning(self,'Referencia pendiente','Cargue la referencia de máximos del mismo municipio y seleccione al menos una zona.');return
         model='CICA' if self.model.currentText()=='CICA' else 'Modelo Interno'
         zones=sorted({row[0][5:7] for row in rows})
         try:
             proposal=self.run(lambda:generate_proposal(rows,r1,model,cica_prefixes=self.cica_prefixes))
-            context=self.origin+'\nR1: '+self.owner.origin+' · SHA256: '+r1.fingerprint+f' · R1 inválidos excluidos: {len(r1.invalid)}'+'\nZonas seleccionadas: '+', '.join(zones)+f' · Registros inválidos excluidos de la fuente: {len(self.result["invalid"])}'
+            context=self.origin+'\nReferencia de máximos: '+self.owner.origin+' · SHA256: '+r1.fingerprint+f' · R1 inválidos excluidos: {len(r1.invalid)}'+'\nZonas seleccionadas: '+', '.join(zones)+f' · Registros inválidos excluidos de la fuente: {len(self.result["invalid"])}'
             dialog=ProposalDialog(proposal,context,self);dialog.showMaximized();dialog.exec_()
         except Exception as error:QMessageBox.warning(self,'No se generó la propuesta',str(error))
 

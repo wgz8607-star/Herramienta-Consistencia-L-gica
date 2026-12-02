@@ -35,10 +35,21 @@ def generate_proposal(candidate_rows,r1,model,take_090x_as_max=False,cica_prefix
             raise ValueError('Máximo adicional inválido para manzana/vereda '+str(block))
     prefix_max={r['prefix13']:int(r['max_m']) for r in r1.prefixes}
     terrain_max=terrain_baselines(r1,take_090x_as_max)
-    state_values=defaultdict(set)
+    state_values=defaultdict(set);source_metadata={}
     for row in candidate_rows:
-        state_values[row[0]].add(predio_state(row[10] if len(row)>10 else row[1] if len(row)==2 else None))
+        state_values[row[0]].add(predio_state(row[10] if len(row)>10 else row[1] if len(row) in (2,3) else None))
+        meta=row[11] if len(row)>11 else row[2] if len(row)==3 and isinstance(row[2],dict) else {}
+        source_metadata[row[0]]=dict(meta)
     states={old:next(iter(values)) if len(values)==1 else 'ESTADO INCONSISTENTE' for old,values in state_values.items()}
+    source_assigned={};source_errors={}
+    for old,meta in source_metadata.items():
+        if model!='CICA':continue
+        if meta.get('conflict'):
+            source_errors[old]='Datos de mutación/renumeración contradictorios en CICA';continue
+        if old[21]!='5' or states[old]!='CANCELADO' or str(meta.get('tipo_mutacion','')).strip().upper()!='MODIFICACION_INSCRIPCION_CATASTRAL':continue
+        value=meta.get('numero_predial_renumerado','')
+        if isinstance(value,str) and re.fullmatch(r'[0-9]{30}',value) and not provisional(value[13],model,cica_prefixes) and not provisional(value[17],model,cica_prefixes):source_assigned[old]=value
+        else:source_errors[old]='CICA: numero_predial_renumerado no contiene un NPN definitivo válido'
     blocks=defaultdict(list)
     for old in sorted({r[0] for r in candidate_rows if provisional(r[0][13],model,cica_prefixes) or provisional(r[0][17],model,cica_prefixes)}):blocks[old[:17]].append(old)
     new_blocks=defaultdict(list)
@@ -65,13 +76,15 @@ def generate_proposal(candidate_rows,r1,model,take_090x_as_max=False,cica_prefix
         plots=defaultdict(list)
         for old in olds:plots[old[:21]].append(old)
         terrain_offset=0
-        for plot,family in sorted(plots.items()):
+        for plot,all_family in sorted(plots.items()):
+            family=[old for old in all_family if old not in source_assigned and old not in source_errors]
             preserve_terrain=is_new and not provisional(plot[17],model,cica_prefixes)
             error=block_error
             if preserve_terrain:number=int(plot[17:21])
-            else:
+            elif family:
                 terrain_offset+=1
                 number=baseline+terrain_offset if baseline is not None else None
+            else:number=None
             if number is not None and number>9999:error='Consecutivo de terreno agotado (9999)'
             conditions=Counter(n[21] for n in family)
             # A complete PH/condominio family shares its 1–22 prefix. A condition-2
@@ -91,16 +104,21 @@ def generate_proposal(candidate_rows,r1,model,take_090x_as_max=False,cica_prefix
                         error='Condición 2 repetida sin predio base 0, 3, 4, 8 o 9'
                     elif any(conditions[c]>1 for c in bases if c not in '89'):
                         error='Terreno repetido fuera de PH/condominio o pareja de condición 2'
-            for old in family:
-                new='' if error else target_block+f'{number:04d}'+old[21:]
-                output.append({'old':old,'new':new,'status':'Pendiente' if error else 'Generado',
-                    'reason':error or ('Solo manzana/vereda; terreno conservado '+old[17:21] if preserve_terrain else 'Manzana/vereda nueva' if is_new else 'Terreno en manzana/vereda existente'),
-                    'prefix13':old[:13],'old_block':block,'new_block':target_block if not block_error else '',
+            for old in all_family:
+                source_fixed=old in source_assigned
+                current_error=source_errors.get(old,'') if old in source_errors else '' if source_fixed else error
+                new=source_assigned[old] if source_fixed else '' if current_error else target_block+f'{number:04d}'+old[21:]
+                output.append({'old':old,'new':new,'status':'Asignado en CICA' if source_fixed else 'Pendiente' if current_error else 'Generado',
+                    'assignment_source':'CICA.numero_predial_renumerado' if source_fixed else 'Proyección desde referencia',
+                    'source_metadata':source_metadata.get(old,{}),
+                    'reason':'Asignación existente en CICA: condición 5 CANCELADO, MODIFICACION_INSCRIPCION_CATASTRAL' if source_fixed else current_error or ('Solo manzana/vereda; terreno conservado '+old[17:21] if preserve_terrain else 'Manzana/vereda nueva' if is_new else 'Terreno en manzana/vereda existente'),
+                    'prefix13':old[:13],'old_block':block,'new_block':new[:17] if source_fixed else target_block if not block_error else '',
                     'base_m':prefix_max.get(old[:13]),
                     'base_t':None if preserve_terrain else baseline,'r1_base_t':r1_baseline,'override_t':extra,'override_npn':override.get('npn','') if isinstance(override,dict) else '','override_note':override.get('note','') if isinstance(override,dict) else '','terrain_preserved':preserve_terrain,'family':plot,'condition':old[21],'predio_state':states[old]})
     existing=set(getattr(r1,'r1_numbers',()))
     targets=Counter(row['new'] for row in output if row['new'])
     for row in output:
+        if row.get('assignment_source')=='CICA.numero_predial_renumerado':continue
         if row['new'] and targets[row['new']]>1:
             row.update(new='',status='Pendiente',reason='Colisión de NPN definitivos entre provisionales')
         elif row['new'] and row['new'] in existing:
@@ -153,5 +171,19 @@ def compare_proposal(proposal,file_rows,only_provisionals=False):
                 status='Sin cambio fuera del alcance' if actual==old else 'Fuera del alcance consultado'
                 reason='No corresponde a los provisionales identificados en la fuente seleccionada'
             result.append({'old':old,'expected':target['new'] if target else '', 'actual':actual,
-                           'status':status,'reason':reason,'line':entry['line'] if entry else '', 'predio_state':target.get('predio_state','SIN INFORMACIÓN') if target else 'SIN INFORMACIÓN'})
+                           'status':status,'reason':reason,'line':entry['line'] if entry else '', 'predio_state':target.get('predio_state','SIN INFORMACIÓN') if target else 'SIN INFORMACIÓN', 'assignment_source':target.get('assignment_source','') if target else ''})
     return result
+
+
+def check_non_provisional_unchanged(file_rows,model,cica_prefixes='789',states=None):
+    cica_prefixes=normalize_cica_prefixes(cica_prefixes);states=states or {}
+    errors=[];checked=unchanged=0
+    for row in file_rows:
+        old=row['old']
+        if provisional(old[13],model,cica_prefixes) or provisional(old[17],model,cica_prefixes):continue
+        checked+=1
+        if row['new']==old:unchanged+=1;continue
+        errors.append({'old':old,'expected':old,'actual':row['new'],'line':row['line'],
+            'predio_state':states.get(old,'SIN INFORMACIÓN'),'status':'No provisional modificado',
+            'reason':'El número original no es provisional según los criterios seleccionados: debe conservarse completo.'})
+    return errors,{'checked':checked,'unchanged':unchanged,'changed':len(errors)}

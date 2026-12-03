@@ -155,3 +155,14 @@ Al guardar un máximo adicional se regenera la propuesta y, si ya existe un arch
 La opción 3 consulta `sentencias.public.estado_predios`, con nombre de tabla editable. Requiere `municipio_codigo`, `numero_predial` (texto de 30 posiciones) y `estado` (ACTIVO/CANCELADO). Incluye ambos estados del municipio seleccionado y calcula máximos deduplicando el NPN. Usa la conexión habitual a sentencias, en modo de solo lectura. El plugin no importa ni actualiza la tabla.
 
 Después de actualizar o reemplazar los registros en PostgreSQL y confirmar la transacción, pulse **2. Leer / actualizar listado public** para recalcular la referencia y vuelva a generar la propuesta. Cada lectura usa una conexión y una instantánea nuevas; no depende de una copia local del Excel. Se registra la hora de consulta, que no se presenta como fecha de corte de los datos. Una lectura fallida invalida la referencia anterior.
+
+
+## V1.3.0 · 03/12/2026 · Interfaz por pasos
+
+- Configuración a la izquierda, con tarjetas separadas para fuente/municipio y referencia de máximos; diagnóstico a la derecha, con más espacio vertical para sus tablas. La configuración dispone de desplazamiento independiente para conexiones extensas.
+- Guía superior que indica el siguiente paso según municipio, referencia leída, diagnóstico y zonas seleccionadas.
+- Secuencia principal 1 consultar fuente, 2 leer referencia, 3 identificar provisionales, 4 generar propuesta, 5 cargar archivo, 6 comparar y 7 exportar.
+- Estadísticas junto a la fuente; consulta de máximos junto a la referencia; controles de detalle junto al diagnóstico. Ayuda independiente de la numeración del flujo.
+- Generar propuesta permanece en el pie de la ventana, como acción principal verde; acciones auxiliares con fondo blanco y deshabilitadas en gris.
+- En propuesta/comparación, los ajustes opcionales de máximos 090x y adicionales están en un panel desplegable. Cargar y comparar quedan juntos; exportar y volver al diagnóstico en el pie.
+- Conserva las reglas de renumeración y las tres fuentes de referencia de la V1.2.1.

@@ -1,4 +1,5 @@
 from .build_info import TITLE
+from .interface_style import secondary
 from .logic_dialog import show_renumbering_logic
 from .provisional_style import ProvisionalLabel,emphasize_item,emphasize_workbook
 """Review and compare a proposal. This module never writes to a database."""
@@ -6,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
-    QTreeWidget,QTreeWidgetItem,QTabWidget,QComboBox,QLineEdit,QFileDialog,QMessageBox,QMenu,QWidgetAction,QCheckBox)
+    QTreeWidget,QTreeWidgetItem,QTabWidget,QComboBox,QLineEdit,QFileDialog,QMessageBox,QMenu,QWidgetAction,QCheckBox,QWidget)
 from openpyxl import load_workbook,Workbook
 from openpyxl.styles import Font,PatternFill
 from .renumbering import read_comparison,compare_proposal,generate_proposal,check_non_provisional_unchanged
@@ -58,7 +59,21 @@ class ProposalDialog(QDialog):
         self.invalid=QTreeWidget();self.invalid.setRootIsDecorated(False);self.invalid.setHeaderLabels(['Fila Excel','A · Nuevo','B · Provisional','Motivo']);self.tabs.addTab(self.invalid,'Filas no utilizadas')
         self.integrity=QTreeWidget();self.integrity.setRootIsDecorated(False);self.integrity.setHeaderLabels(['Número original no provisional','Estado del predio','Esperado: sin cambio','Número del archivo','Resultado','Fila Excel']);self.tabs.addTab(self.integrity,'Integridad no provisionales');layout.addWidget(self.tabs,1)
         self.integrity_status=QLabel('Integridad: pendiente de comparar. Los números no provisionales deben quedar iguales.');self.integrity_status.setWordWrap(True);layout.addWidget(self.integrity_status)
-        row=QHBoxLayout();export=QPushButton('7. Exportar propuesta y comparación');export.clicked.connect(self.export);row.addWidget(export);self.logic_button=QPushButton('0. Ver lógica de renumeración');self.logic_button.clicked.connect(lambda:show_renumbering_logic(self));row.addWidget(self.logic_button);row.addStretch();close=QPushButton('8. Cerrar propuesta');close.clicked.connect(self.accept);row.addWidget(close);layout.addLayout(row)
+        row=QHBoxLayout();export=QPushButton('7. Exportar propuesta y comparación');export.clicked.connect(self.export);row.addWidget(export);self.logic_button=QPushButton('Ayuda · Lógica');self.logic_button.clicked.connect(lambda:show_renumbering_logic(self));row.addWidget(self.logic_button);row.addStretch();close=QPushButton('Volver al diagnóstico');close.clicked.connect(self.accept);row.addWidget(close);layout.addLayout(row)
+        self.sheet.setToolTip('Hoja del archivo: columna A = nuevo; columna B = original / provisional')
+        self.sheet.setMinimumContentsLength(18);self.sheet.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.advanced_options=QWidget();advanced_layout=QVBoxLayout(self.advanced_options);advanced_layout.setContentsMargins(10,0,10,6)
+        for field in (self.take_090x,self.policy_status,self.overrides_button,self.override_status):
+            layout.removeWidget(field);advanced_layout.addWidget(field)
+        self.advanced_options.hide()
+        self.advanced_toggle=QPushButton('4.1–4.2 Ajustar máximos (opcional) ▸');self.advanced_toggle.setCheckable(True)
+        def toggle_options(checked):
+            self.advanced_options.setVisible(checked)
+            self.advanced_toggle.setText('4.1–4.2 Ajustar máximos (opcional) '+('▾' if checked else '▸'))
+        self.advanced_toggle.toggled.connect(toggle_options)
+        summary_index=layout.indexOf(self.summary);layout.insertWidget(summary_index+1,self.advanced_toggle);layout.insertWidget(summary_index+2,self.advanced_options)
+        secondary(self.advanced_toggle,self.overrides_button,clear,self.logic_button,close)
+        export.setProperty('role','primary')
         self.sheet.currentTextChanged.connect(self.clear_comparison);self.tabs.currentChanged.connect(self.update_filters);self.status_filter.currentIndexChanged.connect(self.render);self.search.textChanged.connect(self.render);self.update_filters()
 
     def apply_view_level(self,*_):

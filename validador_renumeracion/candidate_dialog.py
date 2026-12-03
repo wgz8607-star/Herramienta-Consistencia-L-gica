@@ -1,8 +1,9 @@
 from .build_info import TITLE
+from .interface_style import STYLE,secondary
 from .logic_dialog import show_renumbering_logic
 from .provisional_style import ProvisionalLabel,emphasize_item,emphasize_workbook
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QComboBox,QLineEdit,QPushButton,QLabel,QTreeWidget,QTreeWidgetItem,QMessageBox,QFileDialog,QCheckBox,QWidget,QHBoxLayout,QGroupBox,QSplitter
+from qgis.PyQt.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QComboBox,QLineEdit,QPushButton,QLabel,QTreeWidget,QTreeWidgetItem,QMessageBox,QFileDialog,QCheckBox,QWidget,QHBoxLayout,QGroupBox,QSplitter,QScrollArea,QSizePolicy
 from openpyxl import Workbook
 from .schema_selector import SchemaSelector
 from .database import model_schemas,model_municipalities,source_records,cica_municipalities,cica_copy_date
@@ -16,10 +17,10 @@ class CandidateDialog(QDialog):
         super().__init__(parent if window_parent is None else window_parent);self.owner=parent;self.result=None;self.origin='';self.cica_codes=[];self.copy_date='Fecha de copia pendiente de consultar';self._copy_consulted=False;self.cica_prefixes='789'
         self.setWindowTitle(TITLE+' · Seleccionar fuente de datos');self.resize(1400,950)
         self.setWindowFlags(self.windowFlags()|Qt.WindowMinimizeButtonHint|Qt.WindowMaximizeButtonHint)
-        self.setStyleSheet('QDialog { background: #F3F6FA; } QLabel { color: #17324D; } QComboBox QAbstractItemView { background: #FFFFFF; color: #17324D; selection-background-color: #0066B3; selection-color: #FFFFFF; font-weight: normal; } QComboBox QAbstractItemView::item { min-height: 26px; padding: 4px; } QComboBox QAbstractItemView::item:selected { background: #0066B3; color: #FFFFFF; } QComboBox,QLineEdit { background: #FFFFFF; border: 1px solid #CDDFEF; border-radius: 4px; padding: 6px; } QPushButton { background: #0066B3; color: white; border-radius: 5px; padding: 8px 12px; } QPushButton:disabled { background: #E9ECEF; color: #7B8490; } QTreeWidget { background: white; alternate-background-color: #F3F8FC; border: 1px solid #D9E5EF; } QHeaderView::section { background: #0066B3; color: white; padding: 7px; }')
+        self.setStyleSheet(STYLE)
         layout=QVBoxLayout(self)
         self.build_title=title=QLabel(TITLE);title.setStyleSheet('font-size: 20px; font-weight: bold; color: #0066B3;');layout.addWidget(title)
-        source_card=QGroupBox('1. Fuente y referencia');source_card.setStyleSheet('QGroupBox { background: white; border: 1px solid #D9E5EF; border-radius: 8px; margin-top: 12px; padding: 14px; font-weight: bold; color: #0066B3; } QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }');form=QFormLayout(source_card);form.setSpacing(8);layout.addWidget(source_card)
+        source_card=QGroupBox('1. Fuente y municipio');source_card.setStyleSheet('QGroupBox { background: white; border: 1px solid #D9E5EF; border-radius: 8px; margin-top: 12px; padding: 14px; font-weight: bold; color: #0066B3; } QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }');form=QFormLayout(source_card);form.setSpacing(8);layout.addWidget(source_card)
         self.model=QComboBox();self.model.addItems(['CICA','Modelo Interno de Levantamiento 1.0']);form.addRow('Fuente',self.model)
         self.connection_mode=QComboBox();self.connection_mode.addItems(['Conexión guardada en QGIS','Conexión directa PostgreSQL']);form.addRow('Forma de conexión',self.connection_mode)
         self.connection=QComboBox()
@@ -77,7 +78,72 @@ class CandidateDialog(QDialog):
         self.model.currentIndexChanged.connect(self.change_source);self.connection.currentTextChanged.connect(self.change_source)
         self.schema.currentTextChanged.connect(self.invalidate)
         self.list_button.clicked.connect(self.list_schemas);self.read.clicked.connect(self.load);self.export.clicked.connect(self.save)
+        self.organize_workflow(layout,source_card,form,split,results_title,export_actions)
         self.change_source();self.connection_mode_changed();self.update_available_zones();self.update_r1_availability()
+
+    def organize_workflow(self,layout,source_card,form,results,results_title,old_actions):
+        # Preserve each control and signal while moving actions beside their inputs.
+        self.reference_card=QGroupBox('2. Referencia para máximos')
+        reference_form=QFormLayout(self.reference_card);reference_form.setSpacing(10);reference_form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows);form.setVerticalSpacing(4)
+        for field in (self.r1_mode,self.estado_table):
+            row=form.takeRow(field);reference_form.addRow(row.labelItem.widget(),row.fieldItem.widget())
+        row=None
+        # The reference status belongs to a horizontal layout spanning a form row.
+        if row is None:
+            for index in range(form.rowCount()):
+                item=form.itemAt(index,QFormLayout.FieldRole)
+                if item is not None and item.layout() is not None and item.layout().indexOf(self.r1_status)>=0:
+                    row=form.takeRow(index);break
+        if row is not None:
+            actions=row.fieldItem.layout();actions.removeWidget(self.r1_status)
+            if row.labelItem is not None:
+                row.labelItem.widget().hide();row.labelItem.widget().deleteLater()
+            reference_form.addRow(self.r1_status);reference_form.addRow(actions)
+        self.r1_status.setStyleSheet('font-weight: normal; color:#46617A;')
+        self.maxima_button.setText('2.1 Ver máximos')
+        self.stats_button.setText('1.1 Ver estadísticas CICA')
+        self.cica_lookup.setText('1. Consultar municipios CICA')
+        for combo in self.findChildren(QComboBox):
+            combo.setMinimumContentsLength(12);combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon);combo.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        form.addRow(self.stats_button)
+        self.logic_button.setText('Ayuda · Lógica de renumeración')
+        self.expand_blocks.setText('3.1 Ver detalle');self.collapse_blocks.setText('3.2 Agrupar')
+        self.propose_button.setText('4. Generar propuesta y comparar →')
+        self.propose_button.setProperty('role','primary')
+        secondary(self.stats_button,self.maxima_button,self.expand_blocks,self.collapse_blocks,self.export,self.logic_button)
+        while layout.count():layout.takeAt(0)
+        old_actions.removeWidget(self.export);old_actions.removeWidget(self.logic_button)
+        header=QHBoxLayout();header.addWidget(self.build_title,1);header.addWidget(self.logic_button);layout.addLayout(header)
+        self.workflow_guide=QLabel();self.workflow_guide.setProperty('role','guide');self.workflow_guide.setWordWrap(True);layout.addWidget(self.workflow_guide)
+        self.workflow_split=QSplitter(Qt.Horizontal)
+        config=QWidget();config_layout=QVBoxLayout(config);config_layout.setContentsMargins(0,0,8,0)
+        config_layout.addWidget(source_card);config_layout.addWidget(self.reference_card)
+        self.note.setStyleSheet('color:#62758A; font-size:11px; padding:6px;');config_layout.addWidget(self.note);config_layout.addStretch()
+        self.configuration_scroll=QScrollArea();self.configuration_scroll.setWidgetResizable(True);self.configuration_scroll.setMinimumWidth(520);self.configuration_scroll.setWidget(config)
+        self.workflow_split.addWidget(self.configuration_scroll)
+        diagnostic=QWidget();diagnostic_layout=QVBoxLayout(diagnostic);diagnostic_layout.setContentsMargins(8,0,0,0)
+        results_title.setText('3. Alcance y diagnóstico');diagnostic_layout.addWidget(results_title)
+        diagnostic_actions=QHBoxLayout();diagnostic_actions.addWidget(self.read);diagnostic_actions.addStretch();diagnostic_layout.addLayout(diagnostic_actions)
+        diagnostic_layout.addWidget(self.status);diagnostic_layout.addWidget(self.scope_widget);diagnostic_layout.addWidget(self.scope_status);diagnostic_layout.addWidget(results,1)
+        self.workflow_split.addWidget(diagnostic);self.workflow_split.setStretchFactor(0,0);self.workflow_split.setStretchFactor(1,1);self.workflow_split.setSizes([520,840]);layout.addWidget(self.workflow_split,1)
+        footer=QHBoxLayout();footer.addWidget(self.export);footer.addStretch();footer.addWidget(self.propose_button);layout.addLayout(footer)
+        self.setTabOrder(self.model,self.cica_lookup);self.setTabOrder(self.cica_lookup,self.department);self.setTabOrder(self.department,self.cica_municipality)
+        self.setTabOrder(self.cica_municipality,self.r1_mode);self.setTabOrder(self.r1_mode,self.estado_table);self.setTabOrder(self.estado_table,self.r1_button)
+        self.setTabOrder(self.r1_button,self.maxima_button);self.setTabOrder(self.maxima_button,self.read);self.setTabOrder(self.read,self.propose_button)
+
+    def update_workflow_guide(self):
+        if not hasattr(self,'workflow_guide'):return
+        code=self.reference_municipality()
+        reference=bool(code and self._r1_code==code and self.owner.result is not None)
+        diagnosed=self.result is not None
+        ready=self.propose_button.isEnabled()
+        if not code:message='Siguiente paso: 1. Consulte la fuente y seleccione el municipio.'
+        elif not reference:message='Siguiente paso: 2. Seleccione y lea la referencia para máximos del municipio '+code+'.'
+        elif not diagnosed:message='Siguiente paso: 3. Identifique los provisionales de la fuente seleccionada.'
+        elif not ready:message='Siguiente paso: 3. Seleccione las zonas con provisionales que desea renumerar.'
+        else:message='Siguiente paso: 4. Genere la propuesta para revisar y comparar la renumeración.'
+        self.workflow_guide.setText(message)
 
     def reference_municipality(self):
         if self.model.currentText()=='CICA':return self.cica_municipality.currentData() or ''
@@ -129,7 +195,7 @@ class CandidateDialog(QDialog):
     def change_r1_mode(self,*_):
         self.estado_table.setVisible(self.r1_mode.currentIndex()==2);self.estado_table_label.setVisible(self.r1_mode.currentIndex()==2)
         self._r1_code='';self.maxima_button.setEnabled(False);self.owner.invalidate()
-        self.r1_button.setText(('2. Cargar R1 temporal','2. Leer R1 del municipio','2. Leer / actualizar listado public')[self.r1_mode.currentIndex()])
+        self.r1_button.setText(('2. Cargar R1 temporal','2. Leer R1 del municipio','2. Leer / actualizar tabla')[self.r1_mode.currentIndex()])
         self.update_r1_availability()
 
     def read_temporary_r1(self):
@@ -239,7 +305,7 @@ class CandidateDialog(QDialog):
 
     def invalidate(self,*_):
         self.result=None;self.tree.clear();self.new_blocks.clear();self.export.setEnabled(False);self.status.setText('Fuente pendiente de consultar.')
-        self.propose_button.setEnabled(False);self.scope_status.setText('Alcance pendiente.')
+        self.propose_button.setEnabled(False);self.scope_status.setText('Alcance pendiente.');self.update_workflow_guide()
         for checkbox in self.scope_boxes.values():checkbox.setEnabled(False)
 
     def change_source(self,*_):
@@ -428,6 +494,7 @@ class CandidateDialog(QDialog):
         self.propose_button.setEnabled(same and self.owner.result is not None)
         if rows and not same:self.propose_button.setToolTip('Cargue la referencia de máximos del mismo municipio de los provisionales seleccionados.')
         else:self.propose_button.setToolTip('Generar una propuesta de consulta; no modifica la base.')
+        self.update_workflow_guide()
 
     def open_proposal(self):
         from .renumbering import generate_proposal
